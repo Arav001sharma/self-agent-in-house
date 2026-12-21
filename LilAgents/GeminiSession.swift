@@ -60,11 +60,11 @@ class GeminiSession: AgentSession {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: binaryPath)
 
-        // gemini --yolo --skip-trust -p "message" for agentic use
+        // gemini -m gemini-3.5-flash-lite --yolo --skip-trust -p "message" for agentic use
         // --resume latest for subsequent turns
-        var args: [String] = ["--yolo", "--skip-trust", "-p", message]
+        var args: [String] = ["-m", "gemini-3.5-flash-lite", "--yolo", "--skip-trust", "-p", message]
         if !isFirstTurn {
-            args = ["--yolo", "--skip-trust", "--resume", "latest", "-p", message]
+            args = ["-m", "gemini-3.5-flash-lite", "--yolo", "--skip-trust", "--resume", "latest", "-p", message]
         }
         proc.arguments = args
 
@@ -75,12 +75,16 @@ class GeminiSession: AgentSession {
         ])
         env["GEMINI_CLI_TRUST_WORKSPACE"] = "true"
 
-        // Auto-inject GEMINI_API_KEY from ~/.gemini/settings.json if present
-        let settingsURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/settings.json")
-        if let data = try? Data(contentsOf: settingsURL),
-           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let apiKey = (json["apiKey"] ?? json["GEMINI_API_KEY"]) as? String, !apiKey.isEmpty {
-            env["GEMINI_API_KEY"] = apiKey
+        // Auto-inject GEMINI_API_KEY from UserDefaults or ~/.gemini/settings.json
+        if let storedKey = UserDefaults.standard.string(forKey: "geminiApiKey"), !storedKey.isEmpty {
+            env["GEMINI_API_KEY"] = storedKey
+        } else {
+            let settingsURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/settings.json")
+            if let data = try? Data(contentsOf: settingsURL),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let apiKey = (json["apiKey"] ?? json["GEMINI_API_KEY"]) as? String, !apiKey.isEmpty {
+                env["GEMINI_API_KEY"] = apiKey
+            }
         }
         proc.environment = env
 

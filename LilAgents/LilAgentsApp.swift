@@ -67,7 +67,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Provider submenu (applies to all characters)
         let providerItem = NSMenuItem(title: "Provider", action: nil, keyEquivalent: "")
-        let providerMenu = NSMenu()
+        let providerMenu = NSMenu(title: "Provider")
+        providerMenu.delegate = self
         let currentProvider = controller?.characters.first?.provider ?? .claude
         for (i, provider) in AgentProvider.allCases.enumerated() {
             let item = NSMenuItem(title: provider.displayName, action: #selector(switchProvider(_:)), keyEquivalent: "")
@@ -79,7 +80,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             providerMenu.addItem(item)
         }
         providerMenu.addItem(NSMenuItem.separator())
-        let gatewayItem = NSMenuItem(title: "Advanced Settings\u{2026}", action: #selector(openGatewaySettings), keyEquivalent: "")
+        let tinyFishItem = NSMenuItem(title: "TinyFish Settings\u{2026}", action: #selector(openTinyFishSettings), keyEquivalent: "")
+        tinyFishItem.tag = -2
+        providerMenu.addItem(tinyFishItem)
+        let gatewayItem = NSMenuItem(title: "OpenClaw Settings\u{2026}", action: #selector(openGatewaySettings), keyEquivalent: "")
         gatewayItem.tag = -1
         providerMenu.addItem(gatewayItem)
 
@@ -113,7 +117,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Display submenu
         let displayItem = NSMenuItem(title: "Display", action: nil, keyEquivalent: "")
-        let displayMenu = NSMenu()
+        let displayMenu = NSMenu(title: "Display")
         displayMenu.delegate = self
         let autoItem = NSMenuItem(title: "Auto (Main Display)", action: #selector(switchDisplay(_:)), keyEquivalent: "")
         autoItem.tag = -1
@@ -258,6 +262,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         sender.state = WalkerCharacter.soundsEnabled ? .on : .off
     }
 
+    @objc func openTinyFishSettings() {
+        TinyFishSession.showSettingsPanel { [weak self] in
+            guard AgentProvider.current == .tinyfish else { return }
+            self?.controller?.characters.forEach { char in
+                char.session?.terminate()
+                char.session = nil
+            }
+        }
+    }
+
     @objc func openGatewaySettings() {
         OpenClawSession.showSettingsPanel { [weak self] in
             // If OpenClaw is the active provider, reconnect with new settings
@@ -274,4 +288,31 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-extension AppDelegate: NSMenuDelegate {}
+extension AppDelegate: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu.title == "Provider" {
+            let allProviders = AgentProvider.allCases
+            let currentProvider = controller?.characters.first?.provider ?? .claude
+            for item in menu.items where item.tag >= 0 && item.tag < allProviders.count {
+                let provider = allProviders[item.tag]
+                item.state = provider == currentProvider ? .on : .off
+                item.isEnabled = provider.isAvailable
+            }
+        } else if menu.title == "Display" {
+            menu.removeAllItems()
+            let autoItem = NSMenuItem(title: "Auto (Main Display)", action: #selector(switchDisplay(_:)), keyEquivalent: "")
+            autoItem.tag = -1
+            let pinned = controller?.pinnedScreenIndex ?? -1
+            autoItem.state = pinned == -1 ? .on : .off
+            menu.addItem(autoItem)
+            menu.addItem(NSMenuItem.separator())
+            for (i, screen) in NSScreen.screens.enumerated() {
+                let name = screen.localizedName.isEmpty ? "Display \(i + 1)" : screen.localizedName
+                let item = NSMenuItem(title: name, action: #selector(switchDisplay(_:)), keyEquivalent: "")
+                item.tag = i
+                item.state = pinned == i ? .on : .off
+                menu.addItem(item)
+            }
+        }
+    }
+}

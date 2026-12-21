@@ -84,3 +84,33 @@ echo "🔏 Code signing bundle..."
 codesign --force --deep --sign - "$APP_PATH"
 
 echo "✅ Lil' Agents installed successfully at $APP_PATH!"
+
+# 5. Build DMG Installer
+echo "💿 Packaging LilAgents.dmg..."
+DMG_STAGING="build/dmg_staging"
+rm -rf "$DMG_STAGING"
+mkdir -p "$DMG_STAGING"
+
+# Copy the app to the staging directory
+cp -R "$APP_PATH" "$DMG_STAGING/"
+
+# Create symlink to /Applications for easy drag-and-drop installation
+ln -s /Applications "$DMG_STAGING/Applications"
+
+# Create the compressed DMG
+DMG_OUTPUT="build/LilAgents.dmg"
+rm -f "$DMG_OUTPUT"
+hdiutil create \
+    -volname "Lil' Agents" \
+    -srcfolder "$DMG_STAGING" \
+    -ov \
+    -format UDZO \
+    "$DMG_OUTPUT"
+
+# Also provide a copy on Desktop for immediate access
+cp "$DMG_OUTPUT" "/Users/arav/Desktop/LilAgents.dmg" 2>/dev/null || true
+
+# Clean staging directory
+rm -rf "$DMG_STAGING"
+
+echo "✅ DMG created successfully at $DMG_OUTPUT and /Users/arav/Desktop/LilAgents.dmg!"

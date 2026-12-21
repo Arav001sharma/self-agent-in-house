@@ -5,4 +5,4 @@ _backup_previous_project/
 xcuserdata/
 DerivedData/
 .build/
-EOF
+*.dmg

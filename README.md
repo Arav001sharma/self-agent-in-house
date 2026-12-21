@@ -5,13 +5,13 @@ Tiny AI companions that live on your macOS dock.
 
 **Bruce** and **Jazz** walk back and forth above your dock. Click one to open an AI terminal. They walk, they think, they vibe.
 
-Supports **Claude Code**, **OpenAI Codex**, **GitHub Copilot**, and **Google Gemini** CLIs — switch between them from the menubar.
+Supports **Claude Code**, **OpenAI Codex**, **GitHub Copilot**, **Google Gemini**, **OpenClaw**, and **TinyFish Web Agent** — switch between them from the menubar.
 
 ## Features
 
 - Animated characters rendered from transparent HEVC video
 - Click a character to chat with AI in a themed popover terminal
-- Switch between Claude, Codex, Copilot, and Gemini from the menubar
+- Switch between Claude, Codex, Copilot, Gemini, OpenClaw, and TinyFish from the menubar
 - Four visual themes: Peach, Midnight, Cloud, Moss
 - Slash commands: `/clear`, `/copy`, `/help` in the chat input
 - Copy last response button in the title bar
@@ -24,11 +24,13 @@ Supports **Claude Code**, **OpenAI Codex**, **GitHub Copilot**, and **Google Gem
 
 - macOS Ventura (13.0+) — tested on macOS 13.7.8 Intel (x86_64) & Apple Silicon
 - Universal binary support
-- At least one supported CLI installed:
+- At least one supported CLI / API provider:
+  - [TinyFish Agent](https://agent.tinyfish.ai) — AI Web browsing & automation agent (`TINYFISH_API_KEY`)
   - [Claude Code](https://claude.ai/download) — `curl -fsSL https://claude.ai/install.sh | sh`
   - [OpenAI Codex](https://github.com/openai/codex) — `npm install -g @openai/codex`
   - [GitHub Copilot](https://github.com/github/copilot-cli) — `brew install copilot-cli`
   - [Google Gemini CLI](https://github.com/google-gemini/gemini-cli) — `npm install -g @google/gemini-cli`
+  - [OpenClaw](https://openclaw.ai) — self-hosted AI gateway
 
 ## Building
 

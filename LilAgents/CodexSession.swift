@@ -22,7 +22,7 @@ class CodexSession: AgentSession {
     // MARK: - Lifecycle
 
     func start() {
-        if let cached = Self.binaryPath {
+        if Self.binaryPath != nil {
             isRunning = true
             onSessionReady?()
             return
@@ -53,13 +53,13 @@ class CodexSession: AgentSession {
         history.append(AgentMessage(role: .user, text: message))
         lineBuffer = ""
 
-        // Current Codex CLI: only `codex exec [OPTIONS] <PROMPT>` (resume/--last removed).
+        // Current Codex CLI: `codex exec [OPTIONS] <PROMPT>`; `--full-auto` was removed in newer releases.
         let prompt = Self.execPrompt(priorMessages: history.dropLast(), latestUserMessage: message)
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: binaryPath)
 
-        proc.arguments = ["exec", "--json", "--full-auto", "--skip-git-repo-check", prompt]
+        proc.arguments = ["exec", "--json", "--approve-for-me", "--skip-git-repo-check", prompt]
 
         proc.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
         proc.environment = ShellEnvironment.processEnvironment(extraPaths: [
@@ -68,6 +68,7 @@ class CodexSession: AgentSession {
 
         let outPipe = Pipe()
         let errPipe = Pipe()
+        proc.standardInput = FileHandle.nullDevice
         proc.standardOutput = outPipe
         proc.standardError = errPipe
 
@@ -89,7 +90,10 @@ class CodexSession: AgentSession {
 
         outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            guard !data.isEmpty else { return }
+            guard !data.isEmpty else {
+                handle.readabilityHandler = nil
+                return
+            }
             if let text = String(data: data, encoding: .utf8) {
                 DispatchQueue.main.async {
                     self?.processOutput(text)
@@ -99,10 +103,16 @@ class CodexSession: AgentSession {
 
         errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            guard !data.isEmpty else { return }
+            guard !data.isEmpty else {
+                handle.readabilityHandler = nil
+                return
+            }
             if let text = String(data: data, encoding: .utf8) {
-                DispatchQueue.main.async {
-                    self?.onError?(text)
+                let filtered = Self.filterStderrNoise(text)
+                if !filtered.isEmpty {
+                    DispatchQueue.main.async {
+                        self?.onError?(filtered)
+                    }
                 }
             }
         }
@@ -127,6 +137,18 @@ class CodexSession: AgentSession {
         process = nil
         isRunning = false
         isBusy = false
+    }
+
+    // MARK: - Stderr Filtering
+
+    /// Codex CLI prints an informational stdin notice to stderr whenever stdin is not a TTY.
+    private static func filterStderrNoise(_ text: String) -> String {
+        let keptLines = text.components(separatedBy: .newlines).filter { line in
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !trimmed.isEmpty &&
+                trimmed != "Reading additional input from stdin. Close stdin to start the turn."
+        }
+        return keptLines.joined(separator: "\n")
     }
 
     // MARK: - Prompt (multi-turn without codex exec resume)

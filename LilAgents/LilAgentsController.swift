@@ -56,6 +56,13 @@ class LilAgentsController {
         setupDebugLine()
         startDisplayLink()
 
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(screenParametersChanged),
+            name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
+        )
+
         if !UserDefaults.standard.bool(forKey: Self.onboardingKey) {
             triggerOnboarding()
         }
@@ -89,7 +96,7 @@ class LilAgentsController {
         win.hasShadow = false
         win.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 10)
         win.ignoresMouseEvents = true
-        win.collectionBehavior = [.moveToActiveSpace, .stationary]
+        win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         win.orderOut(nil)
         debugWindow = win
     }
@@ -101,7 +108,8 @@ class LilAgentsController {
 
     // MARK: - Dock Geometry
 
-    private func getDockIconArea(screenWidth: CGFloat) -> (x: CGFloat, width: CGFloat) {
+    private func getDockIconArea(screen: NSScreen) -> (x: CGFloat, width: CGFloat) {
+        let screenWidth = screen.frame.width
         let dockDefaults = UserDefaults(suiteName: "com.apple.dock")
         let tileSize = CGFloat(dockDefaults?.double(forKey: "tilesize") ?? 48)
         let slotWidth = tileSize * 1.25
@@ -129,7 +137,7 @@ class LilAgentsController {
 
         // Small fudge factor for dock edge padding
         dockWidth *= 1.15
-        let dockX = (screenWidth - dockWidth) / 2.0
+        let dockX = screen.frame.origin.x + (screenWidth - dockWidth) / 2.0
         return (dockX, dockWidth)
     }
 
@@ -162,14 +170,19 @@ class LilAgentsController {
             return NSScreen.screens[pinnedScreenIndex]
         }
         // Prefer the screen that currently shows the dock (bottom inset in visibleFrame).
-        // NSScreen.main changes with keyboard focus and must NOT be used here — clicking a
-        // secondary display switches NSScreen.main to that display, causing characters on
-        // the dock screen to be incorrectly hidden.
         if let dockScreen = NSScreen.screens.first(where: { screenHasDock($0) }) {
             return dockScreen
         }
-        // Dock is auto-hidden: fall back to the primary display, identified as the screen
-        // whose menu bar reserves space at the top (visibleFrame.maxY < frame.maxY).
+        // When the dock is auto-hidden, follow the active screen where the user is working.
+        if let mainScreen = NSScreen.main {
+            return mainScreen
+        }
+        // Screen containing the mouse cursor
+        let mouseLocation = NSEvent.mouseLocation
+        if let mouseScreen = NSScreen.screens.first(where: { NSMouseInRect(mouseLocation, $0.frame, false) }) {
+            return mouseScreen
+        }
+        // Fall back to the primary display
         if let primaryScreen = NSScreen.screens.first(where: { $0.visibleFrame.maxY < $0.frame.maxY }) {
             return primaryScreen
         }
@@ -217,14 +230,8 @@ class LilAgentsController {
         guard let screen = activeScreen else { return }
         guard updateEnvironmentVisibility(for: screen) else { return }
 
-        let screenWidth = screen.frame.width
-        let dockX: CGFloat
-        let dockWidth: CGFloat
-        let dockTopY: CGFloat
-
-        // Dock is on this screen — constrain to dock area
-        (dockX, dockWidth) = getDockIconArea(screenWidth: screenWidth)
-        dockTopY = screen.visibleFrame.origin.y
+        let (dockX, dockWidth) = getDockIconArea(screen: screen)
+        let dockTopY = screen.visibleFrame.origin.y
 
         updateDebugLine(dockX: dockX, dockWidth: dockWidth, dockTopY: dockTopY)
 
@@ -248,7 +255,14 @@ class LilAgentsController {
         }
     }
 
+    @objc private func screenParametersChanged() {
+        DispatchQueue.main.async { [weak self] in
+            self?.tick()
+        }
+    }
+
     deinit {
+        NotificationCenter.default.removeObserver(self)
         if let displayLink = displayLink {
             CVDisplayLinkStop(displayLink)
         }
