@@ -50,15 +50,20 @@ class OpenCodeSession: AgentSession {
     }
 
     func send(message: String) {
+        send(message: message, screenContext: nil)
+    }
+
+    func send(message: String, screenContext: String?) {
         guard isRunning, let binaryPath = Self.binaryPath else { return }
         isBusy = true
         currentResponseText = ""
         history.append(AgentMessage(role: .user, text: message))
         lineBuffer = ""
 
+        let prompt = ScreenContextFormatter.wrap(message: message, screenContext: screenContext)
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: binaryPath)
-        proc.arguments = ["run", message, "--format", "json"]
+        proc.arguments = ["run", prompt, "--format", "json"]
         proc.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
         proc.environment = ShellEnvironment.processEnvironment()
 

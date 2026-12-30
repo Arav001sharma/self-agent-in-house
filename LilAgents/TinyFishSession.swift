@@ -80,6 +80,10 @@ class TinyFishSession: NSObject, AgentSession, URLSessionDataDelegate {
     }
 
     func send(message: String) {
+        send(message: message, screenContext: nil)
+    }
+
+    func send(message: String, screenContext: String?) {
         let key = config.apiKey
         guard isRunning, !key.isEmpty else {
             onError?("TinyFish is not connected. Please check your API key.")
@@ -89,9 +93,9 @@ class TinyFishSession: NSObject, AgentSession, URLSessionDataDelegate {
         isBusy = true
         history.append(AgentMessage(role: .user, text: message))
 
-        // Check if message contains a URL, otherwise default to search
+        // Extract URL from user's message only so OCR URLs don't override it
         let detectedUrl = extractURL(from: message) ?? "https://www.google.com"
-        let goal = message
+        let goal = ScreenContextFormatter.wrap(message: message, screenContext: screenContext)
 
         guard let requestUrl = URL(string: "https://agent.tinyfish.ai/v1/automation/run-sse") else {
             onError?("Invalid TinyFish endpoint URL.")

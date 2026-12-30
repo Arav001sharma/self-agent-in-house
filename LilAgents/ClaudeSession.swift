@@ -7,7 +7,7 @@ class ClaudeSession: AgentSession {
     private var errorPipe: Pipe?
     private var lineBuffer = ""
     private var currentResponseText = ""
-    private var pendingMessages: [String] = []
+    private var pendingMessages: [(display: String, prompt: String)] = []
     private(set) var isRunning = false
     private(set) var isBusy = false
     private static var binaryPath: String?
@@ -106,7 +106,7 @@ class ClaudeSession: AgentSession {
             let pending = pendingMessages
             pendingMessages = []
             for msg in pending {
-                writeMessage(msg, to: inPipe)
+                writeMessage(display: msg.display, prompt: msg.prompt, to: inPipe)
             }
         } catch {
             let msg = "Failed to launch Claude CLI.\n\n\(AgentProvider.claude.installInstructions)\n\nError: \(error.localizedDescription)"
@@ -116,23 +116,28 @@ class ClaudeSession: AgentSession {
     }
 
     func send(message: String) {
-        guard isRunning, let pipe = inputPipe else {
-            pendingMessages.append(message)
-            return
-        }
-        writeMessage(message, to: pipe)
+        send(message: message, screenContext: nil)
     }
 
-    private func writeMessage(_ message: String, to pipe: Pipe) {
+    func send(message: String, screenContext: String?) {
+        let prompt = ScreenContextFormatter.wrap(message: message, screenContext: screenContext)
+        guard isRunning, let pipe = inputPipe else {
+            pendingMessages.append((display: message, prompt: prompt))
+            return
+        }
+        writeMessage(display: message, prompt: prompt, to: pipe)
+    }
+
+    private func writeMessage(display: String, prompt: String, to pipe: Pipe) {
         isBusy = true
         currentResponseText = ""
-        history.append(AgentMessage(role: .user, text: message))
+        history.append(AgentMessage(role: .user, text: display))
 
         let payload: [String: Any] = [
             "type": "user",
             "message": [
                 "role": "user",
-                "content": message
+                "content": prompt
             ]
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: payload),

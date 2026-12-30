@@ -51,20 +51,25 @@ class GeminiSession: AgentSession {
     }
 
     func send(message: String) {
+        send(message: message, screenContext: nil)
+    }
+
+    func send(message: String, screenContext: String?) {
         guard isRunning, let binaryPath = Self.binaryPath else { return }
         isBusy = true
         currentResponseText = ""
         history.append(AgentMessage(role: .user, text: message))
         lineBuffer = ""
 
+        let prompt = ScreenContextFormatter.wrap(message: message, screenContext: screenContext)
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: binaryPath)
 
         // gemini -m gemini-3.5-flash-lite --yolo --skip-trust -p "message" for agentic use
         // --resume latest for subsequent turns
-        var args: [String] = ["-m", "gemini-3.5-flash-lite", "--yolo", "--skip-trust", "-p", message]
+        var args: [String] = ["-m", "gemini-3.5-flash-lite", "--yolo", "--skip-trust", "-p", prompt]
         if !isFirstTurn {
-            args = ["-m", "gemini-3.5-flash-lite", "--yolo", "--skip-trust", "--resume", "latest", "-p", message]
+            args = ["-m", "gemini-3.5-flash-lite", "--yolo", "--skip-trust", "--resume", "latest", "-p", prompt]
         }
         proc.arguments = args
 

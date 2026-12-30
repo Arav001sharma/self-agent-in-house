@@ -53,6 +53,8 @@ class TerminalView: NSView {
     let inputField = NSTextField()
     var onSendMessage: ((String) -> Void)?
     var onClearRequested: (() -> Void)?
+    var onScreenStatusRequested: (() -> String)?
+    var onVoiceToggleRequested: (() -> Void)?
     var provider: AgentProvider = .claude {
         didSet {
             updatePlaceholder()
@@ -157,6 +159,25 @@ class TerminalView: NSView {
         addSubview(inputField)
     }
 
+    func setVoiceListening(_ listening: Bool) {
+        let t = theme
+        if listening {
+            inputField.placeholderAttributedString = NSAttributedString(
+                string: "Listening…",
+                attributes: [.font: t.font, .foregroundColor: t.accentColor]
+            )
+        } else {
+            updatePlaceholder()
+        }
+    }
+
+    func submitVoiceText(_ text: String) {
+        let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        inputField.stringValue = cleaned
+        inputSubmitted()
+    }
+
     func resetState() {
         isStreaming = false
         currentAssistantText = ""
@@ -221,11 +242,55 @@ class TerminalView: NSView {
             scrollToBottom()
             return true
 
+        case "/voice":
+            onVoiceToggleRequested?()
+            return true
+
+        case "/audio":
+            let t = theme
+            let listener = SystemAudioListener.shared
+            if !listener.isListening {
+                listener.start()
+                textView.textStorage?.append(NSAttributedString(
+                    string: "  ♪ listening to system audio…\n",
+                    attributes: [.font: t.fontBold, .foregroundColor: t.accentColor]
+                ))
+            } else {
+                let transcript = listener.latestTranscript(maxChars: 1200)
+                let body = transcript.isEmpty ? "(listening, no speech detected yet)" : transcript
+                let block = NSMutableAttributedString()
+                block.append(NSAttributedString(string: "  ♪ live system audio transcript\n",
+                    attributes: [.font: t.fontBold, .foregroundColor: t.accentColor]))
+                block.append(NSAttributedString(string: body + "\n",
+                    attributes: [.font: t.font, .foregroundColor: t.textDim]))
+                textView.textStorage?.append(block)
+            }
+            scrollToBottom()
+            return true
+
+        case "/screen", "/context":
+            let t = theme
+            let summary = onScreenStatusRequested?() ?? "Screen watcher unavailable."
+            let block = NSMutableAttributedString()
+            block.append(NSAttributedString(string: "  ◈ live multi-screen & cursor context\n",
+                attributes: [.font: t.fontBold, .foregroundColor: t.accentColor]))
+            block.append(NSAttributedString(string: summary + "\n",
+                attributes: [.font: t.font, .foregroundColor: t.textDim]))
+            textView.textStorage?.append(block)
+            scrollToBottom()
+            return true
+
         case "/help":
             let t = theme
             let help = NSMutableAttributedString()
             help.append(NSAttributedString(string: "  lil agents — slash commands\n",
                 attributes: [.font: t.fontBold, .foregroundColor: t.accentColor]))
+            help.append(NSAttributedString(string: "  /voice  ", attributes: [.font: t.fontBold, .foregroundColor: t.textPrimary]))
+            help.append(NSAttributedString(string: "start/stop mic voice input\n", attributes: [.font: t.font, .foregroundColor: t.textDim]))
+            help.append(NSAttributedString(string: "  /audio  ", attributes: [.font: t.fontBold, .foregroundColor: t.textPrimary]))
+            help.append(NSAttributedString(string: "listen/show system audio transcript\n", attributes: [.font: t.font, .foregroundColor: t.textDim]))
+            help.append(NSAttributedString(string: "  /screen ", attributes: [.font: t.fontBold, .foregroundColor: t.textPrimary]))
+            help.append(NSAttributedString(string: "show watched displays & cursor context\n", attributes: [.font: t.font, .foregroundColor: t.textDim]))
             help.append(NSAttributedString(string: "  /clear  ", attributes: [.font: t.fontBold, .foregroundColor: t.textPrimary]))
             help.append(NSAttributedString(string: "clear chat history\n", attributes: [.font: t.font, .foregroundColor: t.textDim]))
             help.append(NSAttributedString(string: "  /copy   ", attributes: [.font: t.fontBold, .foregroundColor: t.textPrimary]))
@@ -298,6 +363,19 @@ class TerminalView: NSView {
             }
             currentAssistantText = ""
         }
+    }
+
+    func appendProactiveTip(_ text: String) {
+        let t = theme
+        ensureNewline()
+        let block = NSMutableAttributedString()
+        block.append(NSAttributedString(string: "  💡 working partner tip\n", attributes: [
+            .font: t.fontBold, .foregroundColor: t.accentColor
+        ]))
+        block.append(renderMarkdown(text + "\n"))
+        textView.textStorage?.append(block)
+        lastAssistantText = text
+        scrollToBottom()
     }
 
     func appendError(_ text: String) {

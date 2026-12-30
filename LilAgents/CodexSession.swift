@@ -48,13 +48,18 @@ class CodexSession: AgentSession {
     }
 
     func send(message: String) {
+        send(message: message, screenContext: nil)
+    }
+
+    func send(message: String, screenContext: String?) {
         guard isRunning, let binaryPath = Self.binaryPath else { return }
         isBusy = true
         history.append(AgentMessage(role: .user, text: message))
         lineBuffer = ""
 
         // Current Codex CLI: `codex exec [OPTIONS] <PROMPT>`; `--full-auto` was removed in newer releases.
-        let prompt = Self.execPrompt(priorMessages: history.dropLast(), latestUserMessage: message)
+        let promptInput = ScreenContextFormatter.wrap(message: message, screenContext: screenContext)
+        let prompt = Self.execPrompt(priorMessages: history.dropLast(), latestUserMessage: promptInput)
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: binaryPath)

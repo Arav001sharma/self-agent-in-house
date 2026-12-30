@@ -75,6 +75,10 @@ cat << 'EOF' > "$APP_PATH/Contents/Info.plist"
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Lil' Agents uses the microphone so you can talk to your dock agents and get quick voice answers.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Lil' Agents uses speech recognition to transcribe your voice questions for your dock agents.</string>
 </dict>
 </plist>
 EOF

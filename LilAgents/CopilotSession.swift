@@ -51,15 +51,20 @@ class CopilotSession: AgentSession {
     }
 
     func send(message: String) {
+        send(message: message, screenContext: nil)
+    }
+
+    func send(message: String, screenContext: String?) {
         guard isRunning, let binaryPath = Self.binaryPath else { return }
         isBusy = true
         history.append(AgentMessage(role: .user, text: message))
         lineBuffer = ""
 
+        let prompt = ScreenContextFormatter.wrap(message: message, screenContext: screenContext)
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: binaryPath)
 
-        var args = ["-p", message]
+        var args = ["-p", prompt]
         if !isFirstTurn {
             args.insert("--continue", at: 0)
         }

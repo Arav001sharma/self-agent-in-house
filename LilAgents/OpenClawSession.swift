@@ -155,13 +155,18 @@ class OpenClawSession: AgentSession {
     }
 
     func send(message: String) {
+        send(message: message, screenContext: nil)
+    }
+
+    func send(message: String, screenContext: String?) {
         guard isRunning else { return }
         isBusy = true
         history.append(AgentMessage(role: .user, text: message))
 
+        let prompt = ScreenContextFormatter.wrap(message: message, screenContext: screenContext)
         var params: [String: Any] = [
             "sessionKey": sessionKey,
-            "message": message,
+            "message": prompt,
             "idempotencyKey": UUID().uuidString
         ]
         if let agentId = config.agentId { params["agentId"] = agentId }

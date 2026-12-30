@@ -2,6 +2,9 @@ import AppKit
 
 class LilAgentsController {
     var characters: [WalkerCharacter] = []
+    let screenWatcher = ScreenWatcher()
+    private var proactiveSession: (any AgentSession)?
+    private var proactiveTimeoutWorkItem: DispatchWorkItem?
     private var displayLink: CVDisplayLink?
     var debugWindow: NSWindow?
     var pinnedScreenIndex: Int = -1
@@ -55,6 +58,11 @@ class LilAgentsController {
 
         setupDebugLine()
         startDisplayLink()
+
+        screenWatcher.onProactiveHelpNeeded = { [weak self] snapshot, reason in
+            self?.runProactivePartnerCheck(snapshot: snapshot, reason: reason)
+        }
+        screenWatcher.start()
 
         NotificationCenter.default.addObserver(
             self,
@@ -261,7 +269,87 @@ class LilAgentsController {
         }
     }
 
+    // MARK: - Proactive Working Partner
+
+    private func runProactivePartnerCheck(snapshot: LiveScreenSnapshot, reason: String) {
+        guard proactiveSession == nil else { return }
+        guard !characters.contains(where: { $0.isAgentBusy }) else { return }
+        guard let targetChar = characters.first(where: { $0.isManuallyVisible && !$0.isIdleForPopover })
+            ?? characters.first(where: { $0.isManuallyVisible })
+            ?? characters.first else {
+            return
+        }
+
+        let preferred = targetChar.provider
+        let chosenProvider: AgentProvider? = (preferred.isAvailable && preferred != .tinyfish)
+            ? preferred
+            : AgentProvider.allCases.first(where: { $0.isAvailable && $0 != .tinyfish })
+        guard let provider = chosenProvider else { return }
+
+        let advisor = provider.createSession()
+        proactiveSession = advisor
+        var collectedResponse = ""
+        var finished = false
+
+        let cleanup = { [weak self] in
+            self?.proactiveTimeoutWorkItem?.cancel()
+            self?.proactiveTimeoutWorkItem = nil
+            advisor.terminate()
+            if self?.proactiveSession === advisor {
+                self?.proactiveSession = nil
+            }
+        }
+
+        let timeout = DispatchWorkItem {
+            guard !finished else { return }
+            finished = true
+            cleanup()
+        }
+        proactiveTimeoutWorkItem = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 45, execute: timeout)
+
+        advisor.onText = { chunk in
+            collectedResponse += chunk
+        }
+
+        advisor.onError = { _ in
+            // Proactive checks stay silent on transient CLI errors
+        }
+
+        advisor.onTurnComplete = { [weak targetChar] in
+            guard !finished else { return }
+            finished = true
+            let trimmed = collectedResponse.trimmingCharacters(in: .whitespacesAndNewlines)
+            cleanup()
+
+            guard !trimmed.isEmpty,
+                  !trimmed.localizedCaseInsensitiveContains("NO_HELP_NEEDED") else {
+                return
+            }
+            targetChar?.deliverProactiveTip(trimmed)
+        }
+
+        let prompt = """
+        Trigger reason: \(reason)
+        You are silently watching all of the user's connected screens as their always-on working partner.
+        Inspect the live screen & cursor context above carefully.
+
+        Task:
+        - If there is a coding error, build/test failure, bug, or blocker: explain briefly what's wrong and give the exact fix/command/code snippet (2 to 4 short lines max).
+        - Otherwise, look at what the user is actively doing on their laptop (coding, browsing, reading, writing, configuring, terminal work, etc.) and offer ONE concise, genuinely useful suggestion, shortcut, or next step tailored to what is on screen right now (2 to 4 short lines max).
+        - Only reply with `NO_HELP_NEEDED` if the screen has no meaningful content (e.g., blank desktop, lock screen, or idle screensaver).
+        """
+
+        advisor.onSessionReady = {
+            advisor.send(message: prompt, screenContext: snapshot.promptContextString())
+        }
+        advisor.start()
+    }
+
     deinit {
+        screenWatcher.stop()
+        proactiveTimeoutWorkItem?.cancel()
+        proactiveSession?.terminate()
         NotificationCenter.default.removeObserver(self)
         if let displayLink = displayLink {
             CVDisplayLinkStop(displayLink)

@@ -134,6 +134,75 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         displayItem.submenu = displayMenu
         menu.addItem(displayItem)
 
+        // Screen Watch submenu
+        let watchItem = NSMenuItem(title: "Screen Watch", action: nil, keyEquivalent: "")
+        let watchMenu = NSMenu(title: "Screen Watch")
+        watchMenu.delegate = self
+
+        let watchToggle = NSMenuItem(title: "Watch All Screens", action: #selector(toggleScreenWatch(_:)), keyEquivalent: "")
+        watchToggle.tag = 100
+        watchToggle.state = (controller?.screenWatcher.isWatchEnabled ?? true) ? .on : .off
+        watchMenu.addItem(watchToggle)
+
+        let partnerToggle = NSMenuItem(title: "Proactive Working Partner", action: #selector(toggleProactivePartner(_:)), keyEquivalent: "")
+        partnerToggle.tag = 101
+        partnerToggle.state = (controller?.screenWatcher.isProactivePartnerEnabled ?? true) ? .on : .off
+        watchMenu.addItem(partnerToggle)
+
+        let anyActivityToggle = NSMenuItem(title: "Suggest on Any Activity", action: #selector(toggleSuggestAnyActivity(_:)), keyEquivalent: "")
+        anyActivityToggle.tag = 104
+        anyActivityToggle.state = (controller?.screenWatcher.isSuggestOnAnyActivityEnabled ?? true) ? .on : .off
+        watchMenu.addItem(anyActivityToggle)
+
+        watchMenu.addItem(NSMenuItem.separator())
+
+        let permItem = NSMenuItem(title: "Screen Recording Permission…", action: #selector(requestScreenPermission), keyEquivalent: "")
+        permItem.tag = 102
+        watchMenu.addItem(permItem)
+
+        let checkNowItem = NSMenuItem(title: "Check Screen & Assist Now", action: #selector(runProactiveCheckNow), keyEquivalent: "")
+        checkNowItem.tag = 103
+        watchMenu.addItem(checkNowItem)
+
+        let relaunchItem = NSMenuItem(title: "Restart Lil' Agents", action: #selector(relaunchApp), keyEquivalent: "")
+        relaunchItem.tag = 105
+        watchMenu.addItem(relaunchItem)
+
+        watchItem.submenu = watchMenu
+        menu.addItem(watchItem)
+
+        // Voice submenu
+        let voiceItem = NSMenuItem(title: "Voice", action: nil, keyEquivalent: "")
+        let voiceMenu = NSMenu(title: "Voice")
+        voiceMenu.delegate = self
+
+        let listenItem = NSMenuItem(title: "Listen Now (Mic)", action: #selector(toggleVoiceFromMenu), keyEquivalent: "")
+        listenItem.tag = 200
+        voiceMenu.addItem(listenItem)
+
+        let sysAudioItem = NSMenuItem(title: "Listen to System Audio", action: #selector(toggleSystemAudio(_:)), keyEquivalent: "")
+        sysAudioItem.tag = 203
+        sysAudioItem.state = SystemAudioListener.shared.isListening ? .on : .off
+        voiceMenu.addItem(sysAudioItem)
+
+        let clearAudioItem = NSMenuItem(title: "Clear Audio Transcript", action: #selector(clearSystemAudioTranscript), keyEquivalent: "")
+        clearAudioItem.tag = 204
+        voiceMenu.addItem(clearAudioItem)
+
+        let speakItem = NSMenuItem(title: "Speak Answers", action: #selector(toggleVoiceReplies(_:)), keyEquivalent: "")
+        speakItem.tag = 201
+        speakItem.state = VoiceManager.shared.isVoiceRepliesEnabled ? .on : .off
+        voiceMenu.addItem(speakItem)
+
+        voiceMenu.addItem(NSMenuItem.separator())
+
+        let voicePermItem = NSMenuItem(title: "Grant Mic & Speech Access…", action: #selector(requestVoicePermissions), keyEquivalent: "")
+        voicePermItem.tag = 202
+        voiceMenu.addItem(voicePermItem)
+
+        voiceItem.submenu = voiceMenu
+        menu.addItem(voiceItem)
+
         menu.addItem(NSMenuItem.separator())
 
         let updateItem = NSMenuItem(title: "Check for Updates…", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: "")
@@ -262,6 +331,70 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         sender.state = WalkerCharacter.soundsEnabled ? .on : .off
     }
 
+    @objc func toggleScreenWatch(_ sender: NSMenuItem) {
+        guard let watcher = controller?.screenWatcher else { return }
+        watcher.isWatchEnabled.toggle()
+        sender.state = watcher.isWatchEnabled ? .on : .off
+    }
+
+    @objc func toggleProactivePartner(_ sender: NSMenuItem) {
+        guard let watcher = controller?.screenWatcher else { return }
+        watcher.isProactivePartnerEnabled.toggle()
+        sender.state = watcher.isProactivePartnerEnabled ? .on : .off
+    }
+
+    @objc func toggleSuggestAnyActivity(_ sender: NSMenuItem) {
+        guard let watcher = controller?.screenWatcher else { return }
+        watcher.isSuggestOnAnyActivityEnabled.toggle()
+        sender.state = watcher.isSuggestOnAnyActivityEnabled ? .on : .off
+    }
+
+    @objc func requestScreenPermission() {
+        _ = controller?.screenWatcher.requestScreenRecordingPermission()
+    }
+
+    @objc func runProactiveCheckNow() {
+        controller?.screenWatcher.triggerManualProactiveCheck()
+    }
+
+    @objc func toggleVoiceFromMenu() {
+        guard let target = controller?.characters.first(where: { $0.isIdleForPopover })
+            ?? controller?.characters.first else { return }
+        if !target.isIdleForPopover {
+            target.openPopover()
+        }
+        target.terminalView?.onVoiceToggleRequested?()
+    }
+
+    @objc func toggleSystemAudio(_ sender: NSMenuItem) {
+        SystemAudioListener.shared.toggle()
+        sender.state = SystemAudioListener.shared.isListening ? .on : .off
+    }
+
+    @objc func clearSystemAudioTranscript() {
+        SystemAudioListener.shared.clearTranscript()
+    }
+
+    @objc func toggleVoiceReplies(_ sender: NSMenuItem) {
+        VoiceManager.shared.isVoiceRepliesEnabled.toggle()
+        sender.state = VoiceManager.shared.isVoiceRepliesEnabled ? .on : .off
+    }
+
+    @objc func requestVoicePermissions() {
+        VoiceManager.shared.requestPermissions { granted in
+            NSLog("[LilAgents] Voice permissions granted: %@", granted ? "YES" : "NO")
+        }
+    }
+
+    @objc func relaunchApp() {
+        let bundlePath = Bundle.main.bundlePath
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        proc.arguments = ["-n", bundlePath]
+        try? proc.run()
+        NSApp.terminate(nil)
+    }
+
     @objc func openTinyFishSettings() {
         TinyFishSession.showSettingsPanel { [weak self] in
             guard AgentProvider.current == .tinyfish else { return }
@@ -297,6 +430,42 @@ extension AppDelegate: NSMenuDelegate {
                 let provider = allProviders[item.tag]
                 item.state = provider == currentProvider ? .on : .off
                 item.isEnabled = provider.isAvailable
+            }
+        } else if menu.title == "Screen Watch" {
+            let watcher = controller?.screenWatcher
+            let watchEnabled = watcher?.isWatchEnabled ?? true
+            let partnerEnabled = watcher?.isProactivePartnerEnabled ?? true
+            let anyActivityEnabled = watcher?.isSuggestOnAnyActivityEnabled ?? true
+            let granted = watcher?.hasScreenRecordingPermission ?? false
+
+            if let watchItem = menu.item(withTag: 100) {
+                watchItem.state = watchEnabled ? .on : .off
+            }
+            if let partnerItem = menu.item(withTag: 101) {
+                partnerItem.state = partnerEnabled ? .on : .off
+                partnerItem.isEnabled = watchEnabled
+            }
+            if let anyItem = menu.item(withTag: 104) {
+                anyItem.state = anyActivityEnabled ? .on : .off
+                anyItem.isEnabled = watchEnabled && partnerEnabled
+            }
+            if let permItem = menu.item(withTag: 102) {
+                permItem.title = granted
+                    ? "Screen Access: Granted"
+                    : "Grant Screen Recording Access…"
+            }
+            if let checkItem = menu.item(withTag: 103) {
+                checkItem.isEnabled = watchEnabled
+            }
+        } else if menu.title == "Voice" {
+            if let listenItem = menu.item(withTag: 200) {
+                listenItem.title = VoiceManager.shared.isListening ? "Stop Listening" : "Listen Now (Mic)"
+            }
+            if let sysAudioItem = menu.item(withTag: 203) {
+                sysAudioItem.state = SystemAudioListener.shared.isListening ? .on : .off
+            }
+            if let speakItem = menu.item(withTag: 201) {
+                speakItem.state = VoiceManager.shared.isVoiceRepliesEnabled ? .on : .off
             }
         } else if menu.title == "Display" {
             menu.removeAllItems()

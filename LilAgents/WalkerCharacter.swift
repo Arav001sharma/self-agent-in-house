@@ -84,14 +84,18 @@ class WalkerCharacter {
     var isIdleForPopover = false
     var popoverWindow: NSWindow?
     var terminalView: TerminalView?
+    var listenButton: NSButton?
     var session: (any AgentSession)?
     var clickOutsideMonitor: Any?
     var escapeKeyMonitor: Any?
     var currentStreamingText = ""
     weak var controller: LilAgentsController?
     var themeOverride: PopoverTheme?
-    var isAgentBusy: Bool { session?.isBusy ?? false }
+    var isAgentBusy: Bool { (session?.isBusy ?? false) || isCapturingScreenForSend }
+    var isCapturingScreenForSend = false
     var thinkingBubbleWindow: NSWindow?
+    var proactiveTipWindow: NSPanel?
+    var proactiveTipExpiry: CFTimeInterval = 0
     private(set) var isManuallyVisible = true
     private var environmentHiddenAt: CFTimeInterval?
     private var wasPopoverVisibleBeforeEnvironmentHide = false
@@ -185,6 +189,7 @@ class WalkerCharacter {
             window.orderOut(nil)
             popoverWindow?.orderOut(nil)
             thinkingBubbleWindow?.orderOut(nil)
+            dismissProactiveTip()
         }
     }
 
@@ -199,6 +204,7 @@ class WalkerCharacter {
         window.orderOut(nil)
         popoverWindow?.orderOut(nil)
         thinkingBubbleWindow?.orderOut(nil)
+        proactiveTipWindow?.orderOut(nil)
     }
 
     func showForEnvironmentIfNeeded() {
@@ -316,9 +322,10 @@ class WalkerCharacter {
         queuePlayer.pause()
         queuePlayer.seek(to: .zero)
 
-        // Always clear any bubble (thinking or completion) when popover opens
+        // Always clear any bubble or proactive tip card when popover opens
         showingCompletion = false
         hideBubble()
+        dismissProactiveTip()
 
         if session == nil {
             let newSession = provider.createSession()
@@ -462,6 +469,18 @@ class WalkerCharacter {
         clickArea.action = #selector(showProviderMenu(_:))
         titleBar.addSubview(clickArea)
 
+        let listenBtn = NSButton(frame: NSRect(x: popoverWidth - 160, y: 4, width: 106, height: 20))
+        listenBtn.bezelStyle = .inline
+        listenBtn.isBordered = false
+        listenBtn.font = NSFont.systemFont(ofSize: 10.5, weight: .semibold)
+        listenBtn.wantsLayer = true
+        listenBtn.layer?.cornerRadius = 10
+        listenBtn.target = self
+        listenBtn.action = #selector(toggleSystemAudioFromButton)
+        listenButton = listenBtn
+        updateListenButtonAppearance()
+        titleBar.addSubview(listenBtn)
+
         let refreshBtn = NSButton(frame: NSRect(x: popoverWidth - 48, y: 5, width: 16, height: 16))
         refreshBtn.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "Refresh")
         refreshBtn.imageScaling = .scaleProportionallyDown
@@ -493,10 +512,17 @@ class WalkerCharacter {
         terminal.provider = provider
         terminal.autoresizingMask = [.width, .height]
         terminal.onSendMessage = { [weak self] message in
-            self?.session?.send(message: message)
+            self?.sendMessageWithScreenContext(message)
         }
         terminal.onClearRequested = { [weak self] in
             self?.resetSession()
+        }
+        terminal.onScreenStatusRequested = { [weak self] in
+            self?.controller?.screenWatcher.latestSnapshot?.terminalSummary()
+                ?? "Screen watcher is initializing (or disabled)."
+        }
+        terminal.onVoiceToggleRequested = { [weak self] in
+            self?.toggleVoiceInput()
         }
         container.addSubview(terminal)
 
@@ -528,13 +554,20 @@ class WalkerCharacter {
         }
 
         session.onTurnComplete = { [weak self] in
-            self?.terminalView?.endStreaming()
-            self?.playCompletionSound()
-            self?.showCompletionBubble()
+            guard let self = self else { return }
+            let spoken = self.currentStreamingText
+            self.currentStreamingText = ""
+            self.terminalView?.endStreaming()
+            self.playCompletionSound()
+            self.showCompletionBubble()
+            if !spoken.isEmpty {
+                VoiceManager.shared.speak(spoken)
+            }
         }
 
-        session.onError = { [weak self] text in
-            self?.terminalView?.appendError(text)
+        session.onError = { text in
+            // Keep chat clean with direct answers only — never print CLI warnings/errors into chat
+            NSLog("[LilAgents] suppressed provider stderr: %@", text)
         }
 
         session.onToolUse = { [weak self] toolName, input in
@@ -550,7 +583,6 @@ class WalkerCharacter {
         session.onProcessExit = { [weak self] in
             guard let self = self else { return }
             self.terminalView?.endStreaming()
-            self.terminalView?.appendError("\(self.provider.displayName) session ended.")
         }
 
         session.onSessionReady = { }
@@ -654,8 +686,207 @@ class WalkerCharacter {
     private static let bubbleH: CGFloat = 26
     private var phraseAnimating = false
 
+    @objc func toggleSystemAudioFromButton() {
+        let listener = SystemAudioListener.shared
+        listener.onStateChanged = { [weak self] _ in
+            self?.controller?.characters.forEach { $0.updateListenButtonAppearance() }
+        }
+        listener.toggle()
+        controller?.characters.forEach { $0.updateListenButtonAppearance() }
+    }
+
+    func updateListenButtonAppearance() {
+        guard let btn = listenButton else { return }
+        let t = resolvedTheme
+        let listening = SystemAudioListener.shared.isListening
+        if listening {
+            btn.title = "● Listening"
+            btn.contentTintColor = t.errorColor
+            btn.layer?.backgroundColor = t.errorColor.withAlphaComponent(0.16).cgColor
+        } else {
+            btn.title = "Start Listening"
+            btn.contentTintColor = t.titleText.withAlphaComponent(0.9)
+            btn.layer?.backgroundColor = t.separatorColor.withAlphaComponent(0.35).cgColor
+        }
+    }
+
+    private func toggleVoiceInput() {
+        let voice = VoiceManager.shared
+        voice.onListeningStateChanged = { [weak self] listening in
+            self?.terminalView?.setVoiceListening(listening)
+        }
+        voice.onPartialTranscript = { [weak self] text in
+            self?.terminalView?.inputField.stringValue = text
+        }
+        voice.onFinalTranscript = { [weak self] text in
+            self?.terminalView?.submitVoiceText(text)
+        }
+        voice.toggleListening()
+    }
+
+    private func sendMessageWithScreenContext(_ message: String) {
+        guard let session = session else { return }
+        let audioContext = SystemAudioListener.shared.contextBlock()
+        guard let watcher = controller?.screenWatcher, watcher.isWatchEnabled else {
+            session.send(message: message, screenContext: audioContext)
+            return
+        }
+
+        isCapturingScreenForSend = true
+        watcher.captureFreshSnapshot { [weak self] snapshot in
+            guard let self = self else { return }
+            self.isCapturingScreenForSend = false
+            var combined = snapshot.promptContextString()
+            if let audioContext = SystemAudioListener.shared.contextBlock() {
+                combined += "\n\n" + audioContext
+            }
+            self.session?.send(message: message, screenContext: combined)
+        }
+    }
+
+    func deliverProactiveTip(_ tip: String) {
+        if session == nil {
+            let newSession = provider.createSession()
+            session = newSession
+            wireSession(newSession)
+            newSession.start()
+        }
+
+        let cleanTip = tip.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTip.isEmpty else { return }
+
+        session?.history.append(AgentMessage(role: .assistant, text: "💡 Working Partner Tip:\n\(cleanTip)"))
+        playCompletionSound()
+
+        if isIdleForPopover {
+            terminalView?.appendProactiveTip(cleanTip)
+        } else {
+            showProactiveTipCard(cleanTip)
+        }
+    }
+
+    private func showProactiveTipCard(_ tip: String) {
+        dismissProactiveTip()
+
+        let t = resolvedTheme
+        let cardW: CGFloat = 340
+        let padding: CGFloat = 12
+        let headerH: CGFloat = 24
+        let bodyFont = NSFont.systemFont(ofSize: 11.5, weight: .regular)
+        let titleFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+
+        let preview = tip.count > 420 ? String(tip.prefix(417)) + "..." : tip
+        let maxTextW = cardW - padding * 2
+        let bounding = (preview as NSString).boundingRect(
+            with: NSSize(width: maxTextW, height: 180),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: bodyFont]
+        )
+        let textH = min(max(ceil(bounding.height) + 4, 34), 170)
+        let cardH = headerH + textH + padding * 2 + 24
+
+        let panel = NSPanel(
+            contentRect: CGRect(x: 0, y: 0, width: cardW, height: cardH),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isFloatingPanel = true
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 8)
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: cardW, height: cardH))
+        container.wantsLayer = true
+        container.layer?.backgroundColor = t.popoverBg.cgColor
+        container.layer?.cornerRadius = max(t.popoverCornerRadius, 10)
+        container.layer?.borderWidth = 1.2
+        container.layer?.borderColor = characterColor.withAlphaComponent(0.75).cgColor
+
+        let titleLabel = NSTextField(labelWithString: "💡 \(name) • Suggestion")
+        titleLabel.font = titleFont
+        titleLabel.textColor = t.accentColor
+        titleLabel.frame = NSRect(x: padding, y: cardH - padding - 18, width: cardW - 60, height: 18)
+        container.addSubview(titleLabel)
+
+        let closeBtn = NSButton(frame: NSRect(x: cardW - padding - 18, y: cardH - padding - 18, width: 18, height: 18))
+        closeBtn.title = "×"
+        closeBtn.font = NSFont.systemFont(ofSize: 13, weight: .bold)
+        closeBtn.isBordered = false
+        closeBtn.contentTintColor = t.textDim
+        closeBtn.target = self
+        closeBtn.action = #selector(dismissProactiveTipFromButton)
+        container.addSubview(closeBtn)
+
+        let bodyLabel = NSTextField(wrappingLabelWithString: preview)
+        bodyLabel.font = bodyFont
+        bodyLabel.textColor = t.textPrimary
+        bodyLabel.isEditable = false
+        bodyLabel.isSelectable = true
+        bodyLabel.drawsBackground = false
+        bodyLabel.frame = NSRect(x: padding, y: padding + 24, width: maxTextW, height: textH)
+        container.addSubview(bodyLabel)
+
+        let openBtn = NSButton(frame: NSRect(x: padding, y: padding - 2, width: 120, height: 20))
+        openBtn.title = "Ask follow-up →"
+        openBtn.font = NSFont.systemFont(ofSize: 11, weight: .medium)
+        openBtn.isBordered = false
+        openBtn.alignment = .left
+        openBtn.contentTintColor = t.accentColor
+        openBtn.target = self
+        openBtn.action = #selector(openChatFromProactiveTip)
+        container.addSubview(openBtn)
+
+        panel.contentView = container
+        proactiveTipWindow = panel
+        proactiveTipExpiry = CACurrentMediaTime() + 28.0
+        updateProactiveTipPosition()
+        panel.orderFrontRegardless()
+    }
+
+    private func updateProactiveTipPosition() {
+        guard let panel = proactiveTipWindow, panel.isVisible || proactiveTipExpiry > 0 else { return }
+        let charFrame = window.frame
+        let screen = window.screen ?? NSScreen.screens.first(where: { NSIntersectsRect($0.frame, charFrame) }) ?? NSScreen.main ?? NSScreen.screens.first
+        guard let screen = screen else { return }
+
+        let size = panel.frame.size
+        var x = charFrame.midX - size.width / 2
+        let y = charFrame.maxY - 10
+        let sf = screen.frame
+        x = max(sf.minX + 6, min(x, sf.maxX - size.width - 6))
+        let clampedY = min(y, sf.maxY - size.height - 6)
+        panel.setFrameOrigin(NSPoint(x: x, y: clampedY))
+    }
+
+    @objc private func dismissProactiveTipFromButton() {
+        dismissProactiveTip()
+    }
+
+    @objc private func openChatFromProactiveTip() {
+        dismissProactiveTip()
+        openPopover()
+    }
+
+    func dismissProactiveTip() {
+        proactiveTipExpiry = 0
+        proactiveTipWindow?.orderOut(nil)
+        proactiveTipWindow = nil
+    }
+
     func updateThinkingBubble() {
         let now = CACurrentMediaTime()
+
+        if let panel = proactiveTipWindow, panel.isVisible {
+            if now >= proactiveTipExpiry || isIdleForPopover {
+                dismissProactiveTip()
+            } else {
+                updateProactiveTipPosition()
+            }
+        }
 
         if showingCompletion {
             if now >= completionBubbleExpiry {
@@ -972,6 +1203,7 @@ class WalkerCharacter {
                 let bottomPadding = displayHeight * 0.15
                 let y = dockTopY - bottomPadding + yOffset
                 window.setFrameOrigin(NSPoint(x: x, y: y))
+                updateThinkingBubble()
                 return
             }
         }

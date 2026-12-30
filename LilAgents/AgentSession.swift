@@ -146,6 +146,24 @@ struct AgentMessage {
     let text: String
 }
 
+enum ScreenContextFormatter {
+    static func wrap(message: String, screenContext: String?) -> String {
+        guard let ctx = screenContext, !ctx.isEmpty else { return message }
+        return """
+        You are the user's always-on AI working partner living on their macOS Dock.
+        Be fast, direct, and concise: answer immediately in 1–3 short sentences (or exact code/command) unless more detail is explicitly asked for. No fluff or filler.
+        You continuously watch all connected screens and track where their mouse cursor is.
+        Use the live screen & cursor context below directly when answering. Do not say you cannot see the screen.
+
+        <LIVE_SCREEN_CONTEXT>
+        \(ctx)
+        </LIVE_SCREEN_CONTEXT>
+
+        User message: \(message)
+        """
+    }
+}
+
 // MARK: - Session Protocol
 
 protocol AgentSession: AnyObject {
@@ -163,5 +181,12 @@ protocol AgentSession: AnyObject {
 
     func start()
     func send(message: String)
+    func send(message: String, screenContext: String?)
     func terminate()
+}
+
+extension AgentSession {
+    func send(message: String, screenContext: String?) {
+        send(message: ScreenContextFormatter.wrap(message: message, screenContext: screenContext))
+    }
 }
